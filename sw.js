@@ -1,4 +1,4 @@
-const CACHE = "builder-quest-v3";
+const CACHE = "builder-quest-v4";
 const CORE = ["./", "./index.html"];
 
 self.addEventListener("install", e => {
