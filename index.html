@@ -21,6 +21,7 @@ button:disabled{opacity:.5;cursor:default}
 .danger{color:var(--bad);border-color:#4b2230}
 input,textarea,select{width:100%;background:#0d1627;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--acc)}
+select option{background:#0d1627;color:var(--txt)}
 input[type=checkbox]{width:18px;height:18px;padding:0;accent-color:var(--acc);flex:none}
 label{display:block;margin-bottom:10px;color:var(--mut);font-size:13px}
 label input,label textarea,label select{margin-top:4px;color:var(--txt);font-size:15px}
@@ -77,6 +78,21 @@ main{padding:12px 14px 96px}
 .qlab span{overflow-wrap:anywhere}
 .xdel{flex:none;width:30px;height:30px;padding:0;border-radius:8px;background:transparent;border-color:transparent;color:var(--mut);font-size:20px;line-height:1}
 .xdel:hover{color:var(--bad);border-color:#4b2230}
+/* Eisenhower categories */
+.qfilt{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.qpill{border-radius:99px;padding:3px 10px;font-size:12px}
+.qpill small{opacity:.75;margin-left:2px}
+.qpill.on{background:var(--acc);color:#04202e;border-color:var(--acc);font-weight:600}
+.qpill.on.q-do{background:#f87171;border-color:#f87171}
+.qpill.on.q-sched{background:#818cf8;border-color:#818cf8;color:#0b1220}
+.qpill.on.q-deleg{background:#fbbf24;border-color:#fbbf24}
+.qpill.on.q-elim{background:#94a3b8;border-color:#94a3b8}
+.qb{width:auto;flex:none;margin:0;padding:2px 9px;border-radius:99px;font-size:11px;font-weight:600;cursor:pointer;text-align:center;-webkit-appearance:none;appearance:none}
+.qb.q-do{color:#f87171;background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.55)}
+.qb.q-sched{color:#818cf8;background:rgba(129,140,248,.13);border-color:rgba(129,140,248,.55)}
+.qb.q-deleg{color:#fbbf24;background:rgba(251,191,36,.12);border-color:rgba(251,191,36,.55)}
+.qb.q-elim{color:#94a3b8;background:rgba(148,163,184,.12);border-color:rgba(148,163,184,.5)}
+.st.dn .qb{opacity:.55}
 .wk{display:flex;gap:8px;align-items:flex-end;height:120px;margin-top:8px}
 .wk>div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%}
 .wk b{width:100%;border-radius:6px 6px 2px 2px;background:var(--acc);min-height:3px;opacity:.85}
@@ -125,6 +141,7 @@ main{padding:12px 14px 96px}
 /* quick tasks and toggles */
 .qf{display:flex;gap:8px;margin-bottom:6px}
 .qf input{flex:1;min-width:0}
+.qf select{flex:none;width:auto;max-width:112px;margin:0}
 .tg{display:flex;gap:10px;align-items:center;color:var(--txt);font-size:15px;margin-bottom:6px;cursor:pointer}
 </style>
 </head>
@@ -153,6 +170,8 @@ const LS_KEY="bq_state_v1", LS_BAK="bq_backup_v1", LS_SYNC="bq_synccode_v1", LS_
 const LS_NOTIF="bq_notify_v1", LS_NDAY="bq_notified_day_v1";   /* per-device notification settings (not synced) */
 const CATS=["Electrical Eng","School","Fitness","Business","Personal"];   /* built-in categories */
 const DEFAULT_CAT="Electrical Eng";
+const QK=["do","sched","deleg","elim"];   /* Eisenhower categories, in priority order */
+const QL={do:"Do First",sched:"Schedule",deleg:"Delegate",elim:"Eliminate"};
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 const $=(s,el=document)=>el.querySelector(s);
 const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-3);
@@ -189,7 +208,8 @@ function normalize(o){
  s.streak=Object.assign(defaultState().streak,o.streak||{});
  s.log=o.log||{};s.badges=o.badges||{};s.deleted=o.deleted||{};s.epoch=o.epoch||0;
  s.tasks=Array.isArray(o.tasks)?o.tasks:[];
- s.tasks.forEach(t=>{t.mod=t.mod||0;t.at=t.at||0});
+ /* tasks saved before Eisenhower categories existed default to "Do First" */
+ s.tasks.forEach(t=>{t.mod=t.mod||0;t.at=t.at||0;if(QK.indexOf(t.q)<0)t.q="do"});
  /* custom categories: [{name, mod}] (built-in ones are never stored) */
  const seen={};
  s.categories=(Array.isArray(o.categories)?o.categories:[]).map(c=>typeof c==="string"?{name:c,mod:0}:c)
@@ -205,7 +225,7 @@ function normalize(o){
 }
 function load(){try{const s=JSON.parse(ls.get(LS_KEY));if(s&&Array.isArray(s.goals))return normalize(s)}catch(e){}return defaultState()}
 let S=load();
-let tab="dash",guideGoal=null,guideIdx=0,flash=false,armed=null,draft=null,isNew=false,catFilter="All",catEdit=null;
+let tab="dash",guideGoal=null,guideIdx=0,flash=false,armed=null,draft=null,isNew=false,catFilter="All",catEdit=null,qFilter="all";
 
 /* Every change is written to LocalStorage first, then queued for Firebase. */
 function commit(){
@@ -242,7 +262,7 @@ function mergeStates(a,b){
   if((del[id]||0)>g.mod)return;
   goals.push(g);
  });
- /* quick tasks: newest edit per id wins, deleted/cleared tasks stay deleted */
+ /* quick tasks: newest edit per id wins (this includes category changes), deleted/cleared tasks stay deleted */
  const tmap={};
  [p,q].forEach(s=>(s.tasks||[]).forEach(t=>{const o=tmap[t.id];if(!o||t.mod>o.mod)tmap[t.id]=t}));
  const tasks=Object.keys(tmap).map(k=>clone(tmap[k])).filter(t=>!((del[t.id]||0)>t.mod)).sort((x,y)=>(x.at||0)-(y.at||0));
@@ -515,12 +535,21 @@ function alertsHTML(){
  return '<div class="alerts '+(anyBad?"bad":"")+'"><h3>🔔 Reminders and pace alerts ('+list.length+")</h3>"+
   list.map(a=>'<div class="al '+a.p.level+'"><div><b>'+esc(a.g.title)+'</b><div class="sm mut">'+esc(a.p.text)+'</div></div><button data-a="openguide" data-g="'+a.g.id+'">Open</button></div>').join("")+"</div>";
 }
+function qCount(k){return S.tasks.filter(t=>!t.done&&(k==="all"||t.q===k)).length}
+function qOpts(cur){return QK.map(k=>'<option value="'+k+'"'+(k===cur?" selected":"")+">"+QL[k]+"</option>").join("")}
 function tasksCard(){
- const ts=S.tasks.slice().sort((a,b)=>(a.done-b.done)||((a.at||0)-(b.at||0)));
+ /* active tasks first in Do First > Schedule > Delegate > Eliminate order, completed tasks at the bottom */
+ const ts=S.tasks.filter(t=>qFilter==="all"||t.q===qFilter)
+  .sort((a,b)=>((a.done?1:0)-(b.done?1:0))||(QK.indexOf(a.q)-QK.indexOf(b.q))||((a.at||0)-(b.at||0)));
  const done=ts.filter(t=>t.done).length;
+ const newQ=qFilter==="all"?"do":qFilter;   /* new tasks default to Do First (or the category you are filtering) */
+ const pills=["all"].concat(QK).map(k=>{const n=qCount(k);
+  return '<button class="qpill q-'+k+' '+(k===qFilter?"on":"")+'" data-a="qfilter" data-q="'+k+'">'+(k==="all"?"All":QL[k])+(n?" <small>"+n+"</small>":"")+"</button>"}).join("");
  return '<div class="card"><h3>Today&#39;s Quick Tasks</h3>'+
-  '<form data-form="qt" class="qf"><input id="qt" maxlength="120" placeholder="Add a one-off task (+15 XP when done)" autocomplete="off"><button class="pri" type="submit">Add</button></form>'+
-  (ts.length?ts.map(t=>'<div class="st '+(t.done?"dn":"")+'"><label class="qlab"><input type="checkbox" '+(t.done?"checked":"")+' data-a="qtoggle" data-t="'+t.id+'"><span>'+esc(t.text)+'</span></label><em class="xp">+15 XP</em><button class="xdel" data-a="qdel" data-t="'+t.id+'" title="Delete task" aria-label="Delete task">×</button></div>').join(""):'<p class="mut sm" style="margin:6px 0 0">No tasks yet. Add something small you can finish today.</p>')+
+  '<div class="qfilt">'+pills+"</div>"+
+  '<form data-form="qt" class="qf"><input id="qt" maxlength="120" placeholder="Add a one-off task (+15 XP when done)" autocomplete="off"><select id="qcat" aria-label="Task category">'+qOpts(newQ)+'</select><button class="pri" type="submit">Add</button></form>'+
+  (ts.length?ts.map(t=>'<div class="st '+(t.done?"dn":"")+'"><label class="qlab"><input type="checkbox" '+(t.done?"checked":"")+' data-a="qtoggle" data-t="'+t.id+'"><span>'+esc(t.text)+'</span></label><select class="qb q-'+t.q+'" data-change="qcat" data-t="'+t.id+'" aria-label="Change task category">'+qOpts(t.q)+'</select><em class="xp">+15 XP</em><button class="xdel" data-a="qdel" data-t="'+t.id+'" title="Delete task" aria-label="Delete task">×</button></div>').join(""):
+   '<p class="mut sm" style="margin:6px 0 0">'+(S.tasks.length?"No tasks in “"+QL[qFilter]+"”.":"No tasks yet. Add something small you can finish today.")+"</p>")+
   (done?'<div class="acts"><button data-a="qclear">Clear completed ('+done+")</button></div>":"")+"</div>";
 }
 function dash(){
@@ -652,10 +681,11 @@ function act(a,el){
    S.tasks=S.tasks.filter(x=>x.id!==d.t);
    S.deleted[d.t]=Date.now();
    commit();break}
-  case "qclear":{
-   const now=Date.now();
-   S.tasks.filter(t=>t.done).forEach(t=>{S.deleted[t.id]=now});
-   S.tasks=S.tasks.filter(t=>!t.done);commit();break}
+  case "qclear":{   /* clears the completed tasks currently shown by the filter */
+   const now=Date.now(),gone=S.tasks.filter(t=>t.done&&(qFilter==="all"||t.q===qFilter));
+   gone.forEach(t=>{S.deleted[t.id]=now});
+   S.tasks=S.tasks.filter(t=>gone.indexOf(t)<0);commit();break}
+  case "qfilter":qFilter=d.q;render();break;
   case "catf":catFilter=d.c;catEdit=null;armed=null;render();break;
   case "catadd":catEdit={mode:"add"};render();{const n=$("#catname");if(n)n.focus()}break;
   case "catren":if(catFilter!=="All"&&!isDefaultCat(catFilter)){catEdit={mode:"rename",name:catFilter};render();const n=$("#catname");if(n){n.focus();n.select()}}break;
@@ -719,7 +749,7 @@ function act(a,el){
   case "snap":{try{const b=JSON.parse(ls.get(LS_BAK));S=normalize(JSON.parse(b[i].d));S.epoch=Date.now();commit();toast("Snapshot restored")}catch(e){toast("Could not restore")}break}
   case "template":S.goals.push(template(false));commit();toast("Starter template added");break;
   case "reset":
-   if(armed==="reset"){S=defaultState();S.epoch=Date.now();armed=null;catFilter="All";catEdit=null;commit();toast("Data reset")}
+   if(armed==="reset"){S=defaultState();S.epoch=Date.now();armed=null;catFilter="All";catEdit=null;qFilter="all";commit();toast("Data reset")}
    else{armed="reset";setTimeout(()=>{if(armed==="reset"){armed=null;if(tab==="settings")render()}},3000);render()}
    break;
  }
@@ -735,8 +765,9 @@ document.addEventListener("submit",e=>{
   e.preventDefault();
   const inp=f.querySelector("input"),v=inp.value.trim();
   if(!v)return;
+  const sel=f.querySelector("select"),q=sel&&QK.indexOf(sel.value)>=0?sel.value:"do";
   const now=Date.now();
-  S.tasks.push({id:uid(),text:v,done:false,doneAt:0,mod:now,at:now});
+  S.tasks.push({id:uid(),text:v,done:false,doneAt:0,mod:now,at:now,q});
   commit();
   const n=$("#qt");if(n)n.focus();
  }else if(f.dataset.form==="cat"){
@@ -756,6 +787,10 @@ document.addEventListener("input",e=>{
 document.addEventListener("change",e=>{
  const t=e.target;
  if(t.dataset.change==="guidesel"){guideGoal=t.value;const g=S.goals.find(x=>x.id===t.value);guideIdx=g?firstOpen(g):0;render()}
+ if(t.dataset.change==="qcat"){   /* change a task's Eisenhower category */
+  const k=t.value,task=S.tasks.find(x=>x.id===t.dataset.t);
+  if(task&&QK.indexOf(k)>=0&&task.q!==k){task.q=k;task.mod=Date.now();commit()}
+ }
  if(t.dataset.change==="import"&&t.files&&t.files[0]){const r=new FileReader();r.onload=()=>importJSON(r.result);r.readAsText(t.files[0]);t.value=""}
  if(t.dataset.change==="notif"){
   if(t.checked){
